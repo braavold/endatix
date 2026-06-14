@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Leilighetsplanlegger – Møbel- og interiørplanlegger</title>
+
+<!-- ====================================================================
+     EKSTERNE BIBLIOTEK
+     - Fabric.js: interaktivt canvas (drag, roter, resize, selection)
+     - jsPDF: eksport til PDF
+     Lastes fra CDN. Fungerer når du åpner filen i en nettleser med
+     internettilgang. Alt annet er selvstendig i denne ene filen.
+==================================================================== -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+/* ====================================================================
+   DESIGN / LAYOUT
+   Moderne, rent grensesnitt med tre kolonner:
+   [ Møbelbibliotek ] [ Canvas ] [ Egenskaper ]
+   pluss en topp-bar med globale handlinger.
+==================================================================== */
+:root{
+  --bg:#f4f5f7;
+  --panel:#ffffff;
+  --ink:#1f2933;
+  --muted:#7b8794;
+  --line:#e4e7eb;
+  --accent:#2f6fed;
+  --accent-soft:#e8f0fe;
+  --shadow:0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04);
+  --radius:10px;
+}
+*{box-sizing:border-box;}
+html,body{height:100%;margin:0;}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  background:var(--bg);
+  color:var(--ink);
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+}
+
+/* ---------- Topp-bar ---------- */
+.topbar{
+  display:flex;
+  align-items:center;
+  gap:14px;
+  padding:10px 16px;
+  background:var(--panel);
+  border-bottom:1px solid var(--line);
+  box-shadow:var(--shadow);
+  z-index:20;
+  flex-wrap:wrap;
+}
+.topbar .brand{
+  font-weight:700;
+  font-size:15px;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-right:8px;
+}
+.topbar .brand .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);}
+.toolgroup{display:flex;align-items:center;gap:6px;padding-right:12px;border-right:1px solid var(--line);}
+.toolgroup:last-child{border-right:none;}
+.toolgroup .lbl{font-size:11px;color:var(--muted);margin-right:2px;}
+
+button.btn{
+  font:inherit;font-size:13px;
+  border:1px solid var(--line);
+  background:#fff;color:var(--ink);
+  padding:7px 11px;border-radius:8px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px;
+  transition:all .12s ease;
+}
+button.btn:hover{background:var(--accent-soft);border-color:var(--accent);}
+button.btn.primary{background:var(--accent);color:#fff;border-color:var(--accent);}
+button.btn.primary:hover{filter:brightness(1.05);}
+button.btn.danger:hover{background:#fdecec;border-color:#e25555;color:#c0392b;}
+
+.zoomval{font-size:13px;min-width:46px;text-align:center;color:var(--muted);}
+
+/* ---------- Hovedområde ---------- */
+.main{flex:1;display:flex;min-height:0;}
+
+/* ---------- Sidepaneler ---------- */
+.panel{
+  background:var(--panel);
+  width:270px;
+  flex:0 0 270px;
+  display:flex;flex-direction:column;
+  overflow-y:auto;
+}
+.panel.left{border-right:1px solid var(--line);}
+.panel.right{border-left:1px solid var(--line);}
+.panel h2{
+  font-size:12px;text-transform:uppercase;letter-spacing:.06em;
+  color:var(--muted);margin:0;padding:14px 16px 8px;
+}
+.panel .section{padding:0 12px 12px;}
+
+/* ---------- Møbelbibliotek ---------- */
+.cat-title{
+  font-size:12px;font-weight:700;color:var(--ink);
+  margin:12px 4px 6px;display:flex;align-items:center;gap:6px;
+}
+.cat-title .em{font-size:15px;}
+.lib-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.lib-item{
+  border:1px solid var(--line);border-radius:8px;
+  padding:8px 6px;text-align:center;cursor:grab;
+  background:#fcfcfd;transition:all .12s ease;user-select:none;
+}
+.lib-item:hover{border-color:var(--accent);background:var(--accent-soft);transform:translateY(-1px);}
+.lib-item:active{cursor:grabbing;}
+.lib-item .ic{height:30px;display:flex;align-items:center;justify-content:center;}
+.lib-item .ic svg{max-width:100%;max-height:30px;}
+.lib-item .nm{font-size:11px;font-weight:600;margin-top:3px;line-height:1.2;}
+.lib-item .sz{font-size:10px;color:var(--muted);}
+
+/* ---------- Egendefinert element ---------- */
+.field{display:flex;flex-direction:column;gap:3px;margin-bottom:9px;}
+.field label{font-size:11px;color:var(--muted);font-weight:600;}
+.field input,.field select{
+  font:inherit;font-size:13px;padding:7px 9px;border:1px solid var(--line);
+  border-radius:7px;background:#fff;color:var(--ink);width:100%;
+}
+.field input:focus,.field select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;}
+
+/* ---------- Canvas ---------- */
+.canvas-wrap{
+  flex:1;position:relative;min-width:0;
+  background:#e9ebee;
+  background-image:radial-gradient(circle, #d7dade 1px, transparent 1px);
+  background-size:24px 24px;
+  overflow:hidden;
+}
+#planner{position:absolute;top:0;left:0;}
+
+/* Flytende tooltip som viser mål/avstander under flytting */
+.dim-tip{
+  position:absolute;z-index:30;pointer-events:none;
+  background:rgba(31,41,51,.92);color:#fff;font-size:11px;
+  padding:5px 8px;border-radius:6px;white-space:nowrap;
+  transform:translate(-50%,-160%);display:none;line-height:1.45;
+  box-shadow:0 2px 8px rgba(0,0,0,.25);
+}
+.dim-tip b{color:#9ec1ff;}
+
+/* Nordpil */
+.north{
+  position:absolute;top:14px;right:14px;z-index:15;
+  width:46px;height:46px;background:rgba(255,255,255,.9);
+  border:1px solid var(--line);border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:var(--shadow);
+}
+.north svg{width:34px;height:34px;}
+
+/* Målestokk-linje */
+.scalebar{
+  position:absolute;bottom:14px;left:14px;z-index:15;
+  background:rgba(255,255,255,.92);border:1px solid var(--line);
+  border-radius:8px;padding:6px 10px;font-size:11px;color:var(--ink);
+  box-shadow:var(--shadow);display:flex;flex-direction:column;gap:4px;align-items:flex-start;
+}
+.scalebar .bar{height:8px;border:1px solid var(--ink);border-top:none;position:relative;}
+.scalebar .bar::before,.scalebar .bar::after{content:"";position:absolute;top:-4px;width:1px;height:8px;background:var(--ink);}
+.scalebar .bar::before{left:0;}
+.scalebar .bar::after{right:0;}
+
+/* ---------- Egenskaper (høyre) ---------- */
+.empty-hint{padding:10px 16px;color:var(--muted);font-size:13px;line-height:1.5;}
+.swatches{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;}
+.sw{width:22px;height:22px;border-radius:5px;border:2px solid #fff;box-shadow:0 0 0 1px var(--line);cursor:pointer;}
+.sw.active{box-shadow:0 0 0 2px var(--accent);}
+.prop-actions{display:flex;gap:8px;margin-top:6px;}
+.prop-actions .btn{flex:1;justify-content:center;}
+
+.hint{font-size:11px;color:var(--muted);padding:0 16px 14px;line-height:1.5;}
+.legend{font-size:11px;color:var(--muted);padding:4px 16px 16px;line-height:1.6;}
+</style>
+</head>
+<body>
+
+<!-- ============================ TOPP-BAR ============================ -->
+<div class="topbar">
+  <div class="brand"><span class="dot"></span>Leilighetsplanlegger</div>
+
+  <div class="toolgroup">
+    <button class="btn" id="btnSave">💾 Lagre</button>
+    <button class="btn" id="btnLoad">📂 Last</button>
+    <input type="file" id="fileInput" accept="application/json" style="display:none" />
+  </div>
+
+  <div class="toolgroup">
+    <button class="btn" id="btnPng">🖼️ PNG</button>
+    <button class="btn" id="btnPdf">📄 PDF</button>
+  </div>
+
+  <div class="toolgroup">
+    <span class="lbl">Zoom</span>
+    <button class="btn" id="btnZoomOut">−</button>
+    <span class="zoomval" id="zoomVal">100%</span>
+    <button class="btn" id="btnZoomIn">+</button>
+    <button class="btn" id="btnFit">Tilpass</button>
+  </div>
+
+  <div class="toolgroup">
+    <span class="lbl">Skala</span>
+    <select class="btn" id="scaleSel" style="padding:7px 8px;">
+      <option value="50">1:50</option>
+      <option value="75">1:75</option>
+      <option value="100" selected>1:100</option>
+      <option value="150">1:150</option>
+    </select>
+  </div>
+
+  <div class="toolgroup">
+    <label style="font-size:12px;display:flex;align-items:center;gap:5px;cursor:pointer;">
+      <input type="checkbox" id="chkGrid" checked /> Rutenett
+    </label>
+    <label style="font-size:12px;display:flex;align-items:center;gap:5px;cursor:pointer;">
+      <input type="checkbox" id="chkSnap" checked /> Snapping
+    </label>
+  </div>
+
+  <div class="toolgroup">
+    <button class="btn danger" id="btnReset">↺ Nullstill</button>
+  </div>
+</div>
+
+<!-- ============================ HOVEDOMRÅDE ============================ -->
+<div class="main">
+
+  <!-- ---------- VENSTRE: MØBELBIBLIOTEK ---------- -->
+  <aside class="panel left">
+    <h2>Møbelbibliotek</h2>
+    <div class="section" id="library"><!-- fylles dynamisk --></div>
+
+    <h2>Eget element</h2>
+    <div class="section">
+      <div class="field">
+        <label>Navn</label>
+        <input type="text" id="cuName" placeholder="F.eks. Skrivebord" />
+      </div>
+      <div class="row2">
+        <div class="field"><label>Bredde (cm)</label><input type="number" id="cuW" value="100" min="5" /></div>
+        <div class="field"><label>Dybde (cm)</label><input type="number" id="cuD" value="60" min="5" /></div>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>Form</label>
+          <select id="cuShape"><option value="rect">Rektangel</option><option value="round">Rund / oval</option></select>
+        </div>
+        <div class="field"><label>Farge</label><input type="color" id="cuColor" value="#8d99ae" style="padding:3px;height:35px;" /></div>
+      </div>
+      <button class="btn primary" id="btnAddCustom" style="width:100%;justify-content:center;">+ Legg til på plan</button>
+    </div>
+
+    <div class="legend">
+      <b>Tips:</b> Klikk eller dra et møbel inn på planen.
+      Velg et element for å rotere/endre størrelse i hjørnene.
+    </div>
+  </aside>
+
+  <!-- ---------- MIDTEN: CANVAS ---------- -->
+  <div class="canvas-wrap" id="canvasWrap">
+    <canvas id="planner"></canvas>
+
+    <!-- Nordpil -->
+    <div class="north" title="Nord">
+      <svg viewBox="0 0 40 40">
+        <polygon points="20,4 26,22 20,17 14,22" fill="#2f6fed"/>
+        <polygon points="20,36 14,18 20,23 26,18" fill="#c2c9d2"/>
+        <text x="20" y="13" font-size="8" text-anchor="middle" fill="#1f2933" font-weight="700">N</text>
+      </svg>
+    </div>
+
+    <!-- Målestokk -->
+    <div class="scalebar">
+      <span id="scaleText">1 meter</span>
+      <div class="bar" id="scaleBar" style="width:100px;"></div>
+    </div>
+
+    <!-- Mål-tooltip -->
+    <div class="dim-tip" id="dimTip"></div>
+  </div>
+
+  <!-- ---------- HØYRE: EGENSKAPER ---------- -->
+  <aside class="panel right">
+    <h2>Egenskaper</h2>
+    <div id="propEmpty" class="empty-hint">
+      Ingen elementer valgt.<br>Velg et møbel på planen for å se og endre egenskaper.
+    </div>
+
+    <div id="propPanel" class="section" style="display:none;">
+      <div class="field">
+        <label>Navn</label>
+        <input type="text" id="pName" />
+      </div>
+      <div class="row2">
+        <div class="field"><label>Bredde (cm)</label><input type="number" id="pW" min="5" /></div>
+        <div class="field"><label>Dybde (cm)</label><input type="number" id="pD" min="5" /></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Høyde (cm)</label><input type="number" id="pH" min="0" /></div>
+        <div class="field"><label>Rotasjon (°)</label><input type="number" id="pAngle" step="1" /></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>X (cm)</label><input type="number" id="pX" /></div>
+        <div class="field"><label>Y (cm)</label><input type="number" id="pY" /></div>
+      </div>
+      <div class="field">
+        <label>Farge</label>
+        <input type="color" id="pColor" style="padding:3px;height:35px;" />
+        <div class="swatches" id="swatches"></div>
+      </div>
+      <div class="row3" style="margin-bottom:8px;">
+        <button class="btn" id="btnRotL" title="Roter -45°">⟲ 45°</button>
+        <button class="btn" id="btnRotR" title="Roter +45°">⟳ 45°</button>
+        <button class="btn" id="btnDup" title="Dupliser">⧉ Kopi</button>
+      </div>
+      <div class="prop-actions">
+        <button class="btn" id="btnFront">Frem</button>
+        <button class="btn" id="btnBack">Bak</button>
+        <button class="btn danger" id="btnDelete">🗑 Slett</button>
+      </div>
+    </div>
+
+    <div class="hint">
+      Tastatur: <b>Del</b> = slett • <b>R</b> = roter 15° •
+      <b>Ctrl/Cmd+D</b> = dupliser • piltaster = flytt.
+    </div>
+  </aside>
+</div>
+
+<script>
+/* ====================================================================
+   LEILIGHETSPLANLEGGER  –  hovedlogikk
+   --------------------------------------------------------------------
+   Koordinatsystem: 1 canvas-enhet = 1 cm (virkelig skala).
+   Visningsskala styres via Fabric sin zoom (viewportTransform), slik at
+   alle møbler beholder sine virkelige cm-mål uavhengig av zoom.
+==================================================================== */
+
+/* -------------------- 1. PLANTEGNINGEN --------------------
+   Bygget etter den profesjonelle plantegningen, men med mål hentet fra
+   den HÅNDSKREVNE skissen. Hybel er fjernet – Stue/Kjøkken er utvidet.
+
+   Romplassering:
+     Sov 1 (øverst venstre, full høyde)
+     Bad (midt-kolonne topp)  /  Sov 2 (midt-kolonne bunn)
+     Gang (smal korridor) mellom soverom/bad og stue
+     Stue (sentralt) – ÅPEN mot Kjøkken (ingen vegg)
+     Entré + Garderobe (øverst høyre)  /  Kjøkken (nederst høyre)
+
+   Bredde-kjede (cm):  280 + 265 + 75 + 320 + 230 = 1170
+   Høyde (cm):         350
+------------------------------------------------------------ */
+const PLAN_W = 1170;   // total bredde i cm
+const PLAN_H = 350;    // total høyde i cm
+const WALL = 12;       // veggtykkelse i cm
+
+// Rom: kun for utfylling + romnavn/areal-merkelapp
+const ROOMS = [
+  {name:'Sov 1',     x:0,    y:0,   w:280, h:350, dim:'280 × 350', fill:'#fbf7ef'},
+  {name:'Bad',       x:280,  y:0,   w:265, h:130, dim:'265',       fill:'#eef5f7'},
+  {name:'Sov 2',     x:280,  y:130, w:265, h:220, dim:'265 × 220', fill:'#fbf7ef'},
+  {name:'Gang',      x:545,  y:0,   w:75,  h:350, dim:'75',        fill:'#f5f3ee'},
+  {name:'Stue',      x:620,  y:0,   w:320, h:350, dim:'320 × 350', fill:'#f7f6f2'},
+  {name:'Kjøkken',   x:940,  y:130, w:230, h:220, dim:'230 × 220', fill:'#f3f6f2'},
+  {name:'Entré',     x:940,  y:0,   w:230, h:130, dim:'230',       fill:'#f5f3ee'},
+];
+
+// Garderobe-merkelapp (innenfor entré-sonen)
+const SUBLABELS = [
+  {name:'Garderobe', x:940, y:0, w:230, h:60},
+];
+
+// Vegger (tykke linjer). Åpninger lages ved å dele opp segmentene.
+// Ingen vegg mellom Stue og Kjøkken (x=940, y=130..350) → åpen løsning.
+const WALLS = [
+  // Ytre kontur (høyre vegg delt for inngangsdør)
+  [0,0, PLAN_W,0],                 // topp
+  [0,PLAN_H, PLAN_W,PLAN_H],       // bunn
+  [0,0, 0,PLAN_H],                 // venstre
+  [PLAN_W,0, PLAN_W,40],           // høyre (over inngangsdør)
+  [PLAN_W,120, PLAN_W,PLAN_H],     // høyre (under inngangsdør)
+
+  // x=280: Sov 1 / midt-kolonne  (døråpning 240..330 inn til Sov 1)
+  [280,0, 280,240],
+  [280,330, 280,350],
+
+  // x=545: midt-kolonne / gang  (bad-dør 40..120, sov2-dør 200..290)
+  [545,0, 545,40],
+  [545,120, 545,200],
+  [545,290, 545,350],
+
+  // x=620: gang / stue  (åpning 150..240)
+  [620,0, 620,150],
+  [620,240, 620,350],
+
+  // x=940: kun øvre del (entré-vegg). Nedre del åpen mot kjøkken.
+  [940,0, 940,130],
+
+  // Horisontale skillevegger
+  [280,130, 545,130],   // Bad / Sov 2
+  [940,130, 1170,130],  // Entré / Kjøkken
+];
+
+// Dører: kvartsirkel-slag (hengsel-x, hengsel-y, radius, startvinkel°)
+const DOORS = [
+  {hx:280, hy:330, r:85,  a:180},  // Sov 1
+  {hx:545, hy:120, r:80,  a:0},    // Bad
+  {hx:545, hy:200, r:90,  a:0},    // Sov 2
+  {hx:620, hy:150, r:90,  a:0},    // Stue/gang
+  {hx:1170,hy:120, r:80,  a:90},   // Inngang (høyre vegg)
+];
+
+// Vinduer på yttervegg (bunn) – merket med håndskrevne mål.
+const WINDOWS = [
+  {x1:40,  x2:340,  y:PLAN_H, label:'300'},  // under Sov 1 / Bad
+  {x1:650, x2:905,  y:PLAN_H, label:'255'},  // under Stue
+  {x1:925, x2:1150, y:PLAN_H, label:'225'},  // under Kjøkken
+];
+
+// Ekstra mål-merkelapper (håndskrevne tall) plassert ved relevante features.
+const EXTRA_DIMS = [
+  {text:'80',  x:1170, y:80},   // inngangsdør-bredde (på høyre vegg)
+];
+
+/* -------------------- 2. MØBELBIBLIOTEK --------------------
+   Hvert element: navn, bredde(w) × dybde(d) i cm, høyde(h) i cm,
+   form ('rect'|'round'), farge og et lite SVG-ikon.
+------------------------------------------------------------ */
+const ICON = {
+  bed:    '<svg viewBox="0 0 40 28"><rect x="2" y="6" width="36" height="18" rx="2" fill="#cdd5e0" stroke="#7b8794"/><rect x="5" y="9" width="13" height="9" rx="1.5" fill="#fff" stroke="#7b8794"/><rect x="22" y="9" width="13" height="9" rx="1.5" fill="#fff" stroke="#7b8794"/></svg>',
+  bed1:   '<svg viewBox="0 0 28 36"><rect x="4" y="3" width="20" height="30" rx="2" fill="#cdd5e0" stroke="#7b8794"/><rect x="7" y="6" width="14" height="9" rx="1.5" fill="#fff" stroke="#7b8794"/></svg>',
+  sofa:   '<svg viewBox="0 0 40 22"><rect x="2" y="6" width="36" height="13" rx="2" fill="#b8c4d6" stroke="#7b8794"/><rect x="2" y="3" width="36" height="6" rx="2" fill="#cdd5e0" stroke="#7b8794"/></svg>',
+  chairS: '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="14" rx="2" fill="#c9b79c" stroke="#7b8794"/></svg>',
+  table:  '<svg viewBox="0 0 40 24"><rect x="4" y="5" width="32" height="14" rx="2" fill="#d8c3a5" stroke="#7b8794"/></svg>',
+  round:  '<svg viewBox="0 0 30 30"><circle cx="15" cy="15" r="11" fill="#d8c3a5" stroke="#7b8794"/></svg>',
+  tv:     '<svg viewBox="0 0 40 18"><rect x="3" y="4" width="34" height="10" rx="1.5" fill="#3a4452" stroke="#222"/></svg>',
+  wardrobe:'<svg viewBox="0 0 30 24"><rect x="4" y="3" width="22" height="18" rx="1.5" fill="#cbb89c" stroke="#7b8794"/><line x1="15" y1="3" x2="15" y2="21" stroke="#7b8794"/></svg>',
+  dresser:'<svg viewBox="0 0 36 22"><rect x="3" y="4" width="30" height="14" rx="1.5" fill="#cbb89c" stroke="#7b8794"/><line x1="3" y1="11" x2="33" y2="11" stroke="#7b8794"/></svg>',
+  island: '<svg viewBox="0 0 36 24"><rect x="4" y="5" width="28" height="14" rx="2" fill="#c3d0c3" stroke="#7b8794"/></svg>',
+  fridge: '<svg viewBox="0 0 22 28"><rect x="5" y="3" width="12" height="22" rx="1.5" fill="#dde3ea" stroke="#7b8794"/><line x1="5" y1="11" x2="17" y2="11" stroke="#7b8794"/></svg>',
+  stove:  '<svg viewBox="0 0 26 26"><rect x="4" y="4" width="18" height="18" rx="2" fill="#dde3ea" stroke="#7b8794"/><circle cx="10" cy="10" r="2.5" fill="#7b8794"/><circle cx="16" cy="10" r="2.5" fill="#7b8794"/><circle cx="10" cy="16" r="2.5" fill="#7b8794"/><circle cx="16" cy="16" r="2.5" fill="#7b8794"/></svg>',
+  toilet: '<svg viewBox="0 0 20 28"><ellipse cx="10" cy="14" rx="6" ry="8" fill="#eef2f6" stroke="#7b8794"/><rect x="5" y="3" width="10" height="5" rx="1.5" fill="#eef2f6" stroke="#7b8794"/></svg>',
+  sink:   '<svg viewBox="0 0 26 20"><rect x="3" y="4" width="20" height="12" rx="3" fill="#eef2f6" stroke="#7b8794"/><circle cx="13" cy="6" r="1.4" fill="#7b8794"/></svg>',
+  shower: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" fill="#e3edf2" stroke="#7b8794"/><circle cx="12" cy="12" r="2" fill="#7b8794"/></svg>',
+  bath:   '<svg viewBox="0 0 40 20"><rect x="3" y="5" width="34" height="11" rx="5" fill="#e3edf2" stroke="#7b8794"/></svg>',
+  washer: '<svg viewBox="0 0 24 26"><rect x="4" y="3" width="16" height="20" rx="1.5" fill="#dde3ea" stroke="#7b8794"/><circle cx="12" cy="14" r="5" fill="#fff" stroke="#7b8794"/></svg>',
+  rug:    '<svg viewBox="0 0 40 26"><rect x="3" y="4" width="34" height="18" rx="2" fill="#e7d8c9" stroke="#b89" stroke-dasharray="3 2"/></svg>',
+  plant:  '<svg viewBox="0 0 24 28"><path d="M12 16 C6 12 6 4 12 4 C18 4 18 12 12 16Z" fill="#6aa06a"/><rect x="8" y="16" width="8" height="8" rx="1.5" fill="#b98b5e"/></svg>',
+  lamp:   '<svg viewBox="0 0 24 28"><path d="M7 4 H17 L20 12 H4 Z" fill="#f2d98c" stroke="#7b8794"/><rect x="11" y="12" width="2" height="12" fill="#7b8794"/></svg>',
+};
+
+const LIBRARY = [
+  {cat:'Soverom', em:'🛏️', items:[
+    {name:'Dobbeltseng', w:160,d:200,h:55, shape:'rect', color:'#cdd5e0', icon:'bed'},
+    {name:'Kingsize',    w:180,d:200,h:55, shape:'rect', color:'#cdd5e0', icon:'bed'},
+    {name:'Enkeltseng',  w:90, d:200,h:55, shape:'rect', color:'#cdd5e0', icon:'bed1'},
+    {name:'Nattbord',    w:45, d:40, h:50, shape:'rect', color:'#cbb89c', icon:'dresser'},
+    {name:'Garderobeskap',w:100,d:60,h:200,shape:'rect', color:'#cbb89c', icon:'wardrobe'},
+    {name:'Kommode',     w:80, d:45, h:80, shape:'rect', color:'#cbb89c', icon:'dresser'},
+  ]},
+  {cat:'Stue', em:'🛋️', items:[
+    {name:'Sofa 3-seter', w:220,d:90, h:85, shape:'rect', color:'#b8c4d6', icon:'sofa'},
+    {name:'Sofa 2-seter', w:160,d:90, h:85, shape:'rect', color:'#b8c4d6', icon:'sofa'},
+    {name:'Hjørnesofa',   w:260,d:200,h:85, shape:'rect', color:'#b8c4d6', icon:'sofa'},
+    {name:'Lenestol',     w:80, d:80, h:90, shape:'rect', color:'#aeb9cc', icon:'chairS'},
+    {name:'Sofabord',     w:120,d:60, h:45, shape:'rect', color:'#d8c3a5', icon:'table'},
+    {name:'TV-benk',      w:180,d:40, h:50, shape:'rect', color:'#3a4452', icon:'tv'},
+    {name:'Bokhylle',     w:80, d:30, h:200,shape:'rect', color:'#cbb89c', icon:'dresser'},
+    {name:'Teppe',        w:200,d:140,h:1,  shape:'rect', color:'#e7d8c9', icon:'rug'},
+  ]},
+  {cat:'Spisestue', em:'🍽️', items:[
+    {name:'Spisebord 6',  w:160,d:90, h:75, shape:'rect',  color:'#d8c3a5', icon:'table'},
+    {name:'Spisebord 8',  w:220,d:100,h:75, shape:'rect',  color:'#d8c3a5', icon:'table'},
+    {name:'Rundt bord',   w:120,d:120,h:75, shape:'round', color:'#d8c3a5', icon:'round'},
+    {name:'Spisestol',    w:45, d:50, h:90, shape:'rect',  color:'#c9b79c', icon:'chairS'},
+  ]},
+  {cat:'Kjøkken', em:'🍳', items:[
+    {name:'Kjøkkenøy',   w:180,d:90, h:90, shape:'rect', color:'#c3d0c3', icon:'island'},
+    {name:'Benk',        w:200,d:60, h:90, shape:'rect', color:'#cdd5cd', icon:'island'},
+    {name:'Kjøleskap',   w:60, d:65, h:200,shape:'rect', color:'#dde3ea', icon:'fridge'},
+    {name:'Komfyr',      w:60, d:60, h:90, shape:'rect', color:'#dde3ea', icon:'stove'},
+    {name:'Oppvaskmaskin',w:60,d:60, h:85, shape:'rect', color:'#dde3ea', icon:'washer'},
+  ]},
+  {cat:'Bad', em:'🛁', items:[
+    {name:'Toalett',     w:40, d:65, h:80, shape:'rect',  color:'#eef2f6', icon:'toilet'},
+    {name:'Servant',     w:60, d:45, h:85, shape:'rect',  color:'#eef2f6', icon:'sink'},
+    {name:'Dusj',        w:90, d:90, h:200,shape:'rect',  color:'#e3edf2', icon:'shower'},
+    {name:'Badekar',     w:170,d:75, h:55, shape:'rect',  color:'#e3edf2', icon:'bath'},
+    {name:'Vaskemaskin', w:60, d:60, h:85, shape:'rect',  color:'#dde3ea', icon:'washer'},
+  ]},
+  {cat:'Annet', em:'🪴', items:[
+    {name:'Plante',     w:50, d:50, h:120,shape:'round', color:'#6aa06a', icon:'plant'},
+    {name:'Gulvlampe',  w:40, d:40, h:160,shape:'round', color:'#f2d98c', icon:'lamp'},
+    {name:'Taklampe',   w:50, d:50, h:1,  shape:'round', color:'#f2d98c', icon:'lamp'},
+  ]},
+];
+
+// Standard fargepalett for swatches i egenskapspanelet
+const PALETTE = ['#cdd5e0','#b8c4d6','#d8c3a5','#cbb89c','#c3d0c3','#e3edf2',
+                 '#3a4452','#6aa06a','#e7d8c9','#f2d98c','#aeb9cc','#8d99ae'];
+
+/* -------------------- 3. CANVAS-OPPSETT -------------------- */
+const wrap = document.getElementById('canvasWrap');
+const canvas = new fabric.Canvas('planner', {
+  backgroundColor:'transparent',
+  selection:true,
+  preserveObjectStacking:true,
+});
+
+let GRID = 10;          // rutenettstørrelse i cm for snapping
+let SNAP_ENABLED = true;
+let GRID_VISIBLE = true;
+const furniture = [];   // alle plasserte møbler (Fabric-objekter med .data)
+
+// Tilpass canvas-størrelse til containeren
+function resizeCanvas(){
+  canvas.setWidth(wrap.clientWidth);
+  canvas.setHeight(wrap.clientHeight);
+  canvas.renderAll();
+}
+window.addEventListener('resize', resizeCanvas);
+
+/* -------------------- 4. TEGN PLANTEGNINGEN --------------------
+   Alle plan-objekter får isFloor=true, selectable/evented=false slik at
+   de ligger som en låst bakgrunn bak møblene.
+------------------------------------------------------------ */
+function floorOpts(extra){
+  return Object.assign({selectable:false, evented:false, isFloor:true,
+                        hoverCursor:'default', objectCaching:false}, extra||{});
+}
+
+function drawFloorPlan(){
+  // Fjern eksisterende plan-objekter
+  canvas.getObjects().slice().forEach(o=>{ if(o.isFloor) canvas.remove(o); });
+
+  const layer = [];
+
+  // 4a. Rutenett (hver 50 cm)
+  if(GRID_VISIBLE){
+    for(let gx=0; gx<=PLAN_W; gx+=50)
+      layer.push(new fabric.Line([gx,0,gx,PLAN_H], floorOpts({stroke:'#e9e6df', strokeWidth:0.6})));
+    for(let gy=0; gy<=PLAN_H; gy+=50)
+      layer.push(new fabric.Line([0,gy,PLAN_W,gy], floorOpts({stroke:'#e9e6df', strokeWidth:0.6})));
+  }
+
+  // 4b. Romflater + romnavn + mål
+  ROOMS.forEach(r=>{
+    layer.push(new fabric.Rect(floorOpts({
+      left:r.x, top:r.y, width:r.w, height:r.h, fill:r.fill,
+      stroke:'#efe9df', strokeWidth:0.5
+    })));
+    const cx=r.x+r.w/2, cy=r.y+r.h/2;
+    layer.push(new fabric.Text(r.name, floorOpts({
+      left:cx, top:cy-12, fontSize:18, fill:'#9aa3ad', fontWeight:'600',
+      originX:'center', originY:'center',
+      fontFamily:'-apple-system,Segoe UI,Roboto,sans-serif'
+    })));
+    layer.push(new fabric.Text(r.dim+' cm', floorOpts({
+      left:cx, top:cy+10, fontSize:12, fill:'#bcc3cc',
+      originX:'center', originY:'center',
+      fontFamily:'-apple-system,Segoe UI,Roboto,sans-serif'
+    })));
+  });
+
+  // Garderobe-merkelapp
+  SUBLABELS.forEach(s=>{
+    layer.push(new fabric.Text(s.name, floorOpts({
+      left:s.x+s.w/2, top:s.y+s.h/2, fontSize:13, fill:'#aab2bb',
+      originX:'center', originY:'center', fontStyle:'italic'
+    })));
+  });
+
+  // 4c. Vinduer (på bunn-veggen) – tegnes før veggene
+  WINDOWS.forEach(w=>{
+    layer.push(new fabric.Rect(floorOpts({
+      left:w.x1, top:w.y-WALL/2, width:w.x2-w.x1, height:WALL, fill:'#dbe8f2'
+    })));
+    layer.push(new fabric.Line([w.x1,w.y, w.x2,w.y], floorOpts({stroke:'#7fa8c9', strokeWidth:2})));
+    layer.push(new fabric.Text(w.label, floorOpts({
+      left:(w.x1+w.x2)/2, top:w.y+12, fontSize:12, fill:'#6f93b3',
+      originX:'center', originY:'center'
+    })));
+  });
+
+  // 4d. Vegger (tykke linjer)
+  WALLS.forEach(s=>{
+    layer.push(new fabric.Line(s, floorOpts({
+      stroke:'#2b3138', strokeWidth:WALL, strokeLineCap:'square'
+    })));
+  });
+
+  // 4e. Dører (kvartsirkel-slag)
+  DOORS.forEach(d=>{
+    const a0 = d.a*Math.PI/180;
+    const a1 = a0 + Math.PI/2;
+    // Dørblad (rett linje)
+    layer.push(new fabric.Line(
+      [d.hx, d.hy, d.hx+d.r*Math.cos(a0), d.hy+d.r*Math.sin(a0)],
+      floorOpts({stroke:'#9aa3ad', strokeWidth:2})));
+    // Slagbue (tilnærmet med polyline)
+    const pts=[];
+    for(let t=0;t<=12;t++){
+      const a=a0+(a1-a0)*t/12;
+      pts.push({x:d.hx+d.r*Math.cos(a), y:d.hy+d.r*Math.sin(a)});
+    }
+    layer.push(new fabric.Polyline(pts, floorOpts({
+      stroke:'#c2c9d2', strokeWidth:1, fill:'', strokeDashArray:[4,3]
+    })));
+  });
+
+  // 4f. Ekstra håndskrevne mål
+  EXTRA_DIMS.forEach(d=>{
+    layer.push(new fabric.Text(d.text, floorOpts({
+      left:d.x-16, top:d.y, fontSize:12, fill:'#6f93b3',
+      originX:'center', originY:'center'
+    })));
+  });
+
+  // 4g. Mål-kjeder utenfor planen (kun håndskrevne tall)
+  drawDimChain(layer, [280,265,75,320,230], 0, -28, 'h');  // bredde langs toppen
+  drawDimChain(layer, [350], 0, -28, 'v');                  // høyde langs venstre
+
+  // Legg alt nederst i stableordenen
+  layer.forEach(o=>{ canvas.add(o); o.sendToBack(); });
+  // Sørg for at rutenett ligger aller bakerst
+  layer.forEach(o=>{ if(o.type==='line' && o.stroke==='#e9e6df') o.sendToBack(); });
+
+  canvas.renderAll();
+}
+
+// Tegner en målkjede (dimension chain) med hakemerker og tekst
+function drawDimChain(layer, segs, ox, oy, dir){
+  let pos = dir==='h' ? ox : oy*0+0;
+  let cursor = 0;
+  const base = dir==='h' ? oy : ox-28;
+  segs.forEach(seg=>{
+    const start = cursor, end = cursor+seg;
+    if(dir==='h'){
+      layer.push(new fabric.Line([start,base, end,base], floorOpts({stroke:'#aab2bb',strokeWidth:1})));
+      layer.push(new fabric.Line([start,base-5, start,base+5], floorOpts({stroke:'#aab2bb',strokeWidth:1})));
+      layer.push(new fabric.Line([end,base-5, end,base+5], floorOpts({stroke:'#aab2bb',strokeWidth:1})));
+      layer.push(new fabric.Text(String(seg), floorOpts({left:(start+end)/2, top:base-12, fontSize:12,
+        fill:'#8a929b', originX:'center', originY:'center'})));
+    }else{
+      layer.push(new fabric.Line([base,start, base,end], floorOpts({stroke:'#aab2bb',strokeWidth:1})));
+      layer.push(new fabric.Line([base-5,start, base+5,start], floorOpts({stroke:'#aab2bb',strokeWidth:1})));
+      layer.push(new fabric.Line([base-5,end, base+5,end], floorOpts({stroke:'#aab2bb',strokeWidth:1})));
+      layer.push(new fabric.Text(String(seg), floorOpts({left:base-14, top:(start+end)/2, fontSize:12,
+        fill:'#8a929b', originX:'center', originY:'center', angle:-90})));
+    }
+    cursor = end;
+  });
+}
+
+/* -------------------- 5. MØBLER --------------------
+   Hvert møbel er en Fabric.Group [form + tekst] med .data som lagrer de
+   virkelige cm-målene. Resize bakes inn i .data ved 'object:modified'.
+------------------------------------------------------------ */
+let uid = 1;
+
+function makeFurniture(d){
+  d.id = d.id || ('m'+(uid++));
+  // Selve kroppen
+  const bodyOpts = {
+    width:d.w, height:d.d, fill:d.color,
+    stroke:'rgba(0,0,0,.45)', strokeWidth:1.2,
+    originX:'center', originY:'center', strokeUniform:true
+  };
+  const body = d.shape==='round'
+      ? new fabric.Ellipse(Object.assign({rx:d.w/2, ry:d.d/2}, bodyOpts))
+      : new fabric.Rect(Object.assign({rx:3, ry:3}, bodyOpts));
+
+  // Etikett (navn + mål)
+  const label = new fabric.Text(d.name+'\n'+Math.round(d.w)+'×'+Math.round(d.d),
+    {fontSize:12, fill:'#222', originX:'center', originY:'center',
+     textAlign:'center', fontFamily:'-apple-system,Segoe UI,Roboto,sans-serif',
+     lineHeight:1.05, evented:false});
+
+  const grp = new fabric.Group([body, label], {
+    left:d.x, top:d.y, angle:d.angle||0,
+    originX:'center', originY:'center',
+    cornerColor:'#2f6fed', cornerStrokeColor:'#fff', cornerSize:9,
+    transparentCorners:false, borderColor:'#2f6fed',
+    cornerStyle:'circle', padding:0
+  });
+  grp.data = d;
+  d.obj = grp;
+
+  // Behold lesbar etikett under skalering (motskaler teksten)
+  grp.on('scaling', ()=>{
+    label.set({scaleX:1/grp.scaleX, scaleY:1/grp.scaleY});
+  });
+
+  canvas.add(grp);
+  return grp;
+}
+
+// Legg til møbel midt i synlig område
+function addFurniture(def, atScene){
+  const center = atScene || sceneCenter();
+  const d = Object.assign({}, def, {x:Math.round(center.x), y:Math.round(center.y),
+                                    angle:0, h:def.h||0});
+  const grp = makeFurniture(d);
+  furniture.push(grp);
+  canvas.setActiveObject(grp);
+  canvas.renderAll();
+  refreshProps();
+}
+
+// Bygg et møbel på nytt (etter størrelsesendring) på samme posisjon
+function rebuildFurniture(d){
+  if(d.obj){ const i=furniture.indexOf(d.obj); if(i>=0) furniture.splice(i,1); canvas.remove(d.obj); }
+  const grp = makeFurniture(d);
+  furniture.push(grp);
+  return grp;
+}
+
+// Sentrum av synlig scene (i cm-koordinater)
+function sceneCenter(){
+  const vpt = canvas.viewportTransform, z = canvas.getZoom();
+  return {
+    x:(canvas.getWidth()/2 - vpt[4])/z,
+    y:(canvas.getHeight()/2 - vpt[5])/z
+  };
+}
+
+/* -------------------- 6. SNAPPING + MÅL-TOOLTIP -------------------- */
+const VWALLS = [0,280,545,620,940,1170];  // vertikale vegg-x
+const HWALLS = [0,130,350];               // horisontale vegg-y
+const SNAP_TH = 12;                        // snap-terskel i cm
+const dimTip = document.getElementById('dimTip');
+
+canvas.on('object:moving', e=>{
+  const g = e.target; if(!g||!g.data) return;
+
+  // Rutenett-snapping (senter)
+  if(SNAP_ENABLED){
+    g.left = Math.round(g.left/GRID)*GRID;
+    g.top  = Math.round(g.top /GRID)*GRID;
+  }
+
+  // Vegg-snapping (kantene mot nærmeste vegg)
+  if(SNAP_ENABLED){
+    const b = g.getBoundingRect(true, true);
+    const L=b.left, R=b.left+b.width, T=b.top, B=b.top+b.height;
+    VWALLS.forEach(vx=>{
+      if(Math.abs(L-vx)<SNAP_TH) g.left += (vx-L);
+      else if(Math.abs(R-vx)<SNAP_TH) g.left += (vx-R);
+    });
+    HWALLS.forEach(hy=>{
+      if(Math.abs(T-hy)<SNAP_TH) g.top += (hy-T);
+      else if(Math.abs(B-hy)<SNAP_TH) g.top += (hy-B);
+    });
+    g.setCoords();
+  }
+
+  g.data.x = Math.round(g.left);
+  g.data.y = Math.round(g.top);
+  showDimTip(g);
+  refreshProps(true);
+});
+
+canvas.on('mouse:up', ()=>{ dimTip.style.display='none'; });
+
+// Viser flytende tooltip med mål + avstand til ytterveggene
+function showDimTip(g){
+  const b = g.getBoundingRect(true, true);
+  const left   = Math.max(0, Math.round(b.left));
+  const top    = Math.max(0, Math.round(b.top));
+  const right  = Math.max(0, Math.round(PLAN_W-(b.left+b.width)));
+  const bottom = Math.max(0, Math.round(PLAN_H-(b.top+b.height)));
+  dimTip.innerHTML =
+    `<b>${Math.round(g.data.w)}×${Math.round(g.data.d)}</b> cm`+
+    `<br>← ${left} • → ${right} cm`+
+    `<br>↑ ${top} • ↓ ${bottom} cm`;
+  // Plassér over objektet i skjermkoordinater
+  const c = g.getCenterPoint();
+  const vpt = canvas.viewportTransform;
+  const sx = c.x*vpt[0]+vpt[4];
+  const sy = c.y*vpt[3]+vpt[5];
+  dimTip.style.left = sx+'px';
+  dimTip.style.top  = sy+'px';
+  dimTip.style.display = 'block';
+}
+
+/* -------------------- 7. SELECTION + RESIZE -------------------- */
+canvas.on('selection:created', refreshProps);
+canvas.on('selection:updated', refreshProps);
+canvas.on('selection:cleared', ()=>{ document.getElementById('propEmpty').style.display='block';
+                                      document.getElementById('propPanel').style.display='none'; });
+
+// Bak skalering inn i virkelige cm når brukeren slipper
+canvas.on('object:modified', e=>{
+  const g = e.target; if(!g||!g.data) return;
+  g.data.x = Math.round(g.left);
+  g.data.y = Math.round(g.top);
+  g.data.angle = Math.round(g.angle);
+  if(Math.abs(g.scaleX-1)>0.001 || Math.abs(g.scaleY-1)>0.001){
+    g.data.w = Math.max(5, Math.round(g.data.w*g.scaleX));
+    g.data.d = Math.max(5, Math.round(g.data.d*g.scaleY));
+    const ng = rebuildFurniture(g.data);
+    canvas.setActiveObject(ng);
+  }
+  canvas.renderAll();
+  refreshProps();
+});
+
+/* -------------------- 8. EGENSKAPSPANEL -------------------- */
+const P = id=>document.getElementById(id);
+
+function activeData(){
+  const a = canvas.getActiveObject();
+  return (a && a.data) ? a : null;
+}
+
+function refreshProps(skipInputsBusy){
+  const a = activeData();
+  const empty=P('propEmpty'), panel=P('propPanel');
+  if(!a){ empty.style.display='block'; panel.style.display='none'; return; }
+  empty.style.display='none'; panel.style.display='block';
+  const d=a.data;
+  P('pName').value=d.name;
+  P('pW').value=Math.round(d.w);
+  P('pD').value=Math.round(d.d);
+  P('pH').value=Math.round(d.h||0);
+  P('pAngle').value=Math.round(a.angle);
+  P('pX').value=Math.round(a.left);
+  P('pY').value=Math.round(a.top);
+  P('pColor').value=rgb2hex(d.color);
+  buildSwatches(d.color);
+}
+
+function buildSwatches(active){
+  const box=P('swatches'); box.innerHTML='';
+  PALETTE.forEach(c=>{
+    const s=document.createElement('div');
+    s.className='sw'+(rgb2hex(c)===rgb2hex(active)?' active':'');
+    s.style.background=c;
+    s.onclick=()=>setColor(c);
+    box.appendChild(s);
+  });
+}
+
+function rgb2hex(c){
+  if(!c) return '#000000';
+  if(c[0]==='#') return c.length===4 ? '#'+[...c.slice(1)].map(x=>x+x).join('') : c;
+  const m=c.match(/\d+/g); if(!m) return '#000000';
+  return '#'+m.slice(0,3).map(n=>(+n).toString(16).padStart(2,'0')).join('');
+}
+
+function setColor(c){
+  const a=activeData(); if(!a) return;
+  a.data.color=c;
+  a.item(0).set('fill',c);     // første barn = kroppen
+  canvas.renderAll(); refreshProps();
+}
+
+// Live-binding fra inputfelt → aktivt objekt
+function bindProp(id, apply){
+  P(id).addEventListener('input', ()=>{ const a=activeData(); if(!a) return; apply(a); canvas.renderAll(); });
+}
+bindProp('pName', a=>{ a.data.name=P('pName').value; a.item(1).set('text', a.data.name+'\n'+Math.round(a.data.w)+'×'+Math.round(a.data.d)); });
+bindProp('pAngle', a=>{ a.set('angle', +P('pAngle').value||0); a.data.angle=a.angle; a.setCoords(); });
+bindProp('pX', a=>{ a.set('left', +P('pX').value||0); a.data.x=a.left; a.setCoords(); });
+bindProp('pY', a=>{ a.set('top', +P('pY').value||0); a.data.y=a.top; a.setCoords(); });
+bindProp('pH', a=>{ a.data.h=+P('pH').value||0; });
+// Bredde/dybde krever ombygging av formen
+function applySize(){
+  const a=activeData(); if(!a) return;
+  a.data.w=Math.max(5,+P('pW').value||5);
+  a.data.d=Math.max(5,+P('pD').value||5);
+  const ng=rebuildFurniture(a.data); canvas.setActiveObject(ng); canvas.renderAll();
+}
+P('pW').addEventListener('change', applySize);
+P('pD').addEventListener('change', applySize);
+P('pColor').addEventListener('input', ()=>setColor(P('pColor').value));
+
+// Knapper i egenskapspanelet
+P('btnRotL').onclick=()=>rotateActive(-45);
+P('btnRotR').onclick=()=>rotateActive(45);
+P('btnDup').onclick=duplicateActive;
+P('btnFront').onclick=()=>{ const a=activeData(); if(a){a.bringToFront(); canvas.renderAll();} };
+P('btnBack').onclick=()=>{ const a=activeData(); if(a){a.sendToBack(); canvas.getObjects().forEach(o=>{if(o.isFloor)o.sendToBack();}); canvas.renderAll();} };
+P('btnDelete').onclick=deleteActive;
+
+function rotateActive(delta){
+  const a=activeData(); if(!a) return;
+  a.set('angle', Math.round((a.angle+delta)%360)); a.data.angle=a.angle; a.setCoords();
+  canvas.renderAll(); refreshProps();
+}
+function deleteActive(){
+  const a=activeData(); if(!a) return;
+  const i=furniture.indexOf(a); if(i>=0) furniture.splice(i,1);
+  canvas.remove(a); canvas.discardActiveObject(); canvas.renderAll(); refreshProps();
+}
+function duplicateActive(){
+  const a=activeData(); if(!a) return;
+  const d=Object.assign({}, a.data, {id:null, obj:null, x:a.left+30, y:a.top+30});
+  const grp=makeFurniture(d); furniture.push(grp);
+  canvas.setActiveObject(grp); canvas.renderAll(); refreshProps();
+}
+
+/* -------------------- 9. BIBLIOTEK-UI + DRAG&DROP -------------------- */
+function buildLibrary(){
+  const root=P('library');
+  LIBRARY.forEach(group=>{
+    const t=document.createElement('div');
+    t.className='cat-title';
+    t.innerHTML=`<span class="em">${group.em}</span>${group.cat}`;
+    root.appendChild(t);
+    const grid=document.createElement('div'); grid.className='lib-grid';
+    group.items.forEach(it=>{
+      const cell=document.createElement('div');
+      cell.className='lib-item';
+      cell.setAttribute('draggable','true');
+      cell.innerHTML=`<div class="ic">${ICON[it.icon]||''}</div>`+
+                     `<div class="nm">${it.name}</div>`+
+                     `<div class="sz">${it.w}×${it.d} cm</div>`;
+      // Klikk = legg til i midten
+      cell.addEventListener('click', ()=>addFurniture(it));
+      // Drag & drop til canvas
+      cell.addEventListener('dragstart', ev=>{
+        ev.dataTransfer.setData('text/plain', JSON.stringify(it));
+      });
+      grid.appendChild(cell);
+    });
+    root.appendChild(grid);
+  });
+}
+
+// Slipp på canvas → plasser på riktig sted i scene-koordinater
+wrap.addEventListener('dragover', e=>e.preventDefault());
+wrap.addEventListener('drop', e=>{
+  e.preventDefault();
+  let it; try{ it=JSON.parse(e.dataTransfer.getData('text/plain')); }catch(_){ return; }
+  const rect=wrap.getBoundingClientRect();
+  const vpt=canvas.viewportTransform, z=canvas.getZoom();
+  const sx=(e.clientX-rect.left - vpt[4])/z;
+  const sy=(e.clientY-rect.top  - vpt[5])/z;
+  addFurniture(it, {x:sx, y:sy});
+});
+
+// Eget element
+P('btnAddCustom').onclick=()=>{
+  const name=P('cuName').value.trim()||'Element';
+  addFurniture({
+    name, w:Math.max(5,+P('cuW').value||50), d:Math.max(5,+P('cuD').value||50),
+    h:0, shape:P('cuShape').value, color:P('cuColor').value, icon:'table'
+  });
+};
+
+/* -------------------- 10. ZOOM, SKALA, MÅLESTOKK -------------------- */
+let designScale = 100;  // 1:100 (kun for visuell skala-info/utskrift)
+
+function setZoom(z, point){
+  z=Math.min(6, Math.max(0.1, z));
+  if(point) canvas.zoomToPoint(point, z); else canvas.setZoom(z);
+  updateZoomUI();
+}
+function updateZoomUI(){
+  P('zoomVal').textContent=Math.round(canvas.getZoom()*100)+'%';
+  updateScaleBar();
+}
+function zoomToFit(){
+  const pad=80;
+  const zx=(canvas.getWidth()-pad)/(PLAN_W+60);
+  const zy=(canvas.getHeight()-pad)/(PLAN_H+60);
+  const z=Math.min(zx,zy);
+  canvas.setZoom(z);
+  // Sentrer planen
+  const vpt=canvas.viewportTransform;
+  vpt[4]=(canvas.getWidth()-PLAN_W*z)/2;
+  vpt[5]=(canvas.getHeight()-PLAN_H*z)/2 + 10;
+  canvas.setViewportTransform(vpt);
+  updateZoomUI();
+}
+
+// Oppdater målestokk-linjen: vis hvor mange px = 1 meter ved gjeldende zoom
+function updateScaleBar(){
+  const z=canvas.getZoom();
+  let meters=1, px=100*z;
+  // Velg en pen lengde slik at baren blir 60–140px
+  const targets=[0.5,1,2,3,5];
+  for(const m of targets){ if(100*m*z>=60){ meters=m; px=100*m*z; break; } meters=m; px=100*m*z; }
+  P('scaleBar').style.width=Math.round(px)+'px';
+  P('scaleText').textContent=(meters>=1?meters+' meter':(meters*100)+' cm')+'  ·  1:'+designScale;
+}
+
+// Musehjul = zoom mot peker
+canvas.on('mouse:wheel', opt=>{
+  const delta=opt.e.deltaY;
+  let z=canvas.getZoom()*(0.999**delta);
+  setZoom(z, {x:opt.e.offsetX, y:opt.e.offsetY});
+  opt.e.preventDefault(); opt.e.stopPropagation();
+});
+
+// Panorering med mellomrom/Alt + dra (eller midtre museknapp)
+let panning=false, lastPan;
+canvas.on('mouse:down', opt=>{
+  if(opt.e.altKey || opt.e.button===1){ panning=true; lastPan=opt.e; canvas.selection=false; canvas.setCursor('grabbing'); }
+});
+canvas.on('mouse:move', opt=>{
+  if(panning && lastPan){
+    const vpt=canvas.viewportTransform;
+    vpt[4]+=opt.e.clientX-lastPan.clientX;
+    vpt[5]+=opt.e.clientY-lastPan.clientY;
+    canvas.setViewportTransform(vpt); lastPan=opt.e;
+  }
+});
+canvas.on('mouse:up', ()=>{ panning=false; canvas.selection=true; });
+
+/* -------------------- 11. TOPP-BAR HANDLINGER -------------------- */
+P('btnZoomIn').onclick =()=>setZoom(canvas.getZoom()*1.2, {x:canvas.getWidth()/2,y:canvas.getHeight()/2});
+P('btnZoomOut').onclick=()=>setZoom(canvas.getZoom()/1.2, {x:canvas.getWidth()/2,y:canvas.getHeight()/2});
+P('btnFit').onclick=zoomToFit;
+P('scaleSel').onchange=e=>{ designScale=+e.target.value; updateScaleBar(); };
+
+P('chkGrid').onchange=e=>{ GRID_VISIBLE=e.target.checked; drawFloorPlan(); };
+P('chkSnap').onchange=e=>{ SNAP_ENABLED=e.target.checked; };
+
+P('btnReset').onclick=()=>{
+  if(!confirm('Fjerne alle møbler og starte på nytt?')) return;
+  furniture.slice().forEach(o=>canvas.remove(o));
+  furniture.length=0; canvas.discardActiveObject(); canvas.renderAll(); refreshProps();
+};
+
+// --- Lagre prosjekt (JSON) ---
+P('btnSave').onclick=()=>{
+  const proj={
+    version:1, plan:'leilighet', designScale,
+    items:furniture.map(o=>({
+      name:o.data.name, w:o.data.w, d:o.data.d, h:o.data.h||0,
+      shape:o.data.shape, color:rgb2hex(o.data.color),
+      x:Math.round(o.left), y:Math.round(o.top), angle:Math.round(o.angle)
+    }))
+  };
+  const blob=new Blob([JSON.stringify(proj,null,2)],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='leilighet-plan.json'; a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+// --- Last prosjekt (JSON) ---
+P('btnLoad').onclick=()=>P('fileInput').click();
+P('fileInput').onchange=e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const proj=JSON.parse(r.result);
+      furniture.slice().forEach(o=>canvas.remove(o)); furniture.length=0;
+      if(proj.designScale){ designScale=proj.designScale; P('scaleSel').value=String(designScale); }
+      (proj.items||[]).forEach(it=>{
+        const grp=makeFurniture(Object.assign({}, it)); furniture.push(grp);
+      });
+      canvas.renderAll(); updateScaleBar();
+    }catch(err){ alert('Kunne ikke lese filen: '+err.message); }
+  };
+  r.readAsText(f);
+  e.target.value='';
+};
+
+// --- Eksport PNG ---
+P('btnPng').onclick=()=>exportImage('png');
+// --- Eksport PDF ---
+P('btnPdf').onclick=()=>exportImage('pdf');
+
+function exportImage(kind){
+  // Lag et midlertidig bilde av HELE planen i god oppløsning.
+  const prevVpt=canvas.viewportTransform.slice();
+  const prevZoom=canvas.getZoom();
+  const prevW=canvas.getWidth(), prevH=canvas.getHeight();
+  const M=40;                         // marg i cm
+  const z=2;                          // oppløsningsmultiplikator
+  canvas.discardActiveObject();
+  canvas.setWidth((PLAN_W+M*2)*z);
+  canvas.setHeight((PLAN_H+M*4)*z);   // ekstra plass til målkjeder
+  canvas.setViewportTransform([z,0,0,z, M*z, (M*2)*z]);
+  canvas.setBackgroundColor('#ffffff', ()=>{
+    canvas.renderAll();
+    const dataUrl=canvas.toDataURL({format:'png', quality:1});
+    // Gjenopprett visning
+    canvas.setBackgroundColor('transparent', ()=>{});
+    canvas.setWidth(prevW); canvas.setHeight(prevH);
+    canvas.setViewportTransform(prevVpt); canvas.setZoom(prevZoom);
+    canvas.renderAll();
+
+    if(kind==='png'){
+      const a=document.createElement('a'); a.href=dataUrl; a.download='leilighet-plan.png'; a.click();
+    }else{
+      try{
+        const {jsPDF}=window.jspdf;
+        const w=(PLAN_W+M*2), h=(PLAN_H+M*4);
+        const pdf=new jsPDF({orientation:w>h?'landscape':'portrait', unit:'mm', format:'a4'});
+        const pw=pdf.internal.pageSize.getWidth(), ph=pdf.internal.pageSize.getHeight();
+        const ratio=Math.min((pw-20)/w, (ph-20)/h);
+        pdf.addImage(dataUrl,'PNG',(pw-w*ratio)/2,(ph-h*ratio)/2, w*ratio, h*ratio);
+        pdf.save('leilighet-plan.pdf');
+      }catch(err){ alert('PDF-eksport feilet (krever internett for jsPDF): '+err.message); }
+    }
+  });
+}
+
+/* -------------------- 12. TASTATUR -------------------- */
+document.addEventListener('keydown', e=>{
+  if(/input|select|textarea/i.test(e.target.tagName)) return;
+  const a=activeData();
+  if((e.key==='Delete'||e.key==='Backspace') && a){ e.preventDefault(); deleteActive(); }
+  else if(e.key==='r'||e.key==='R'){ if(a){ rotateActive(15);} }
+  else if((e.ctrlKey||e.metaKey) && (e.key==='d'||e.key==='D')){ e.preventDefault(); duplicateActive(); }
+  else if(a && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
+    e.preventDefault();
+    const step=e.shiftKey?10:1;
+    if(e.key==='ArrowLeft')  a.set('left',a.left-step);
+    if(e.key==='ArrowRight') a.set('left',a.left+step);
+    if(e.key==='ArrowUp')    a.set('top', a.top-step);
+    if(e.key==='ArrowDown')  a.set('top', a.top+step);
+    a.data.x=Math.round(a.left); a.data.y=Math.round(a.top);
+    a.setCoords(); canvas.renderAll(); refreshProps();
+  }
+});
+
+/* -------------------- 13. OPPSTART -------------------- */
+function init(){
+  resizeCanvas();
+  buildLibrary();
+  drawFloorPlan();
+  zoomToFit();
+  updateScaleBar();
+}
+init();
+</script>
+</body>
+</html>
